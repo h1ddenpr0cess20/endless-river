@@ -102,7 +102,7 @@ function skyOf(s) {
 const host = document.getElementById('game');
 // How close and how far back the camera goes, as multiples of the lens's distance: from just by the float to high over the river.
 const ZOOM = [0.35, 20];
-const { createView } = defineView({ home: { pitch: 0.3 }, limits: { pitch: [0.04, 1.3], zoom: ZOOM } });
+const { createView } = defineView({ home: { pitch: 0.34, yaw: -Math.PI / 2 }, limits: { pitch: [0.04, 1.3], zoom: ZOOM } });
 const stage = await createStage(host, {
   view: createView(),
   lens: { distance: 14, fov: 42 },
@@ -113,12 +113,17 @@ const stage = await createStage(host, {
 });
 const { scene, camera, view } = stage;
 
-const ocean = createOcean(GFX, { sea: seaOf(state), sky: skyOf(state), roomEvery: 1.5 });
+// The river: a current downstream between two banks, winding as far as `snake` says.
+const river = createRiver(GFX, scene, state);
+
+flowAngle = river.flow(0);
+const ocean = createOcean(GFX, { river, sea: seaOf(state), sky: skyOf(state), roomEvery: 1.5 });
 scene.add(ocean.group);
 ocean.dress(stage);
 
-// Face downstream to begin with.
-view.yaw = view.aim.yaw = -Math.PI / 2;
+// Keep the player's orbit relative to the channel as the float rounds bends.
+let heading = flowAngle;
+view.yaw = view.aim.yaw = -Math.PI / 2 - heading;
 
 // The float: the engine's glass marble, the size of a fishing float.
 const ball = createFloat(RADIUS);
@@ -127,13 +132,9 @@ scene.add(marble);
 const q = [0, 0, 0, 1], spinRate = [0, 0, 0];
 ball.y = ocean.sea.sample(0, 0).height;
 
-
-// The river: a current downstream between two banks, winding as far as `snake` says.
-const river = createRiver(GFX, scene, state);
-
 const effects = createEffects(GFX, scene, { ground: ocean.sea });
-const drop = new GFX.SphereGeometry(0.09, 6, 4);
-const dropMaterial = new GFX.MeshBasicMaterial({ name: 'spray', color: new GFX.Color('#e8f4f6'), transparent: true, opacity: 0.85 });
+const drop = new GFX.SphereGeometry(0.045, 10, 8);
+const dropMaterial = new GFX.MeshBasicMaterial({ name: 'spray', color: new GFX.Color('#e8f4f6'), transparent: true, opacity: 0.52, depthWrite: false });
 const sound = createSound();
 
 const input = createInput(host, {
@@ -227,7 +228,10 @@ stage.renderer.setAnimationLoop((now) => {
 
   for (const p of input.take()) {
     if (p === 'mute') sound.audio.toggleMute();
-    if (p === 'home') view.reset();
+    if (p === 'home') {
+      view.reset();
+      view.aim.yaw -= heading;
+    }
   }
   const look = input.view(dt);
   view.turn(look.turn, look.tilt);
@@ -237,6 +241,9 @@ stage.renderer.setAnimationLoop((now) => {
     state.distance = view.aim.zoom;
     panel.set({ distance: Math.log2(state.distance) });
   }
+  const nextHeading = river.flow(ball.x);
+  view.aim.yaw += heading - nextHeading;
+  heading = nextHeading;
   view.step(dt);
 
   if (state.dayGoesBy) {
@@ -258,9 +265,6 @@ stage.renderer.setAnimationLoop((now) => {
       flowAngle = a;
       ocean.setSea(seaOf(state), 1);
     }
-    // The water runs as it does mid-stream: all of it, not just the water by the float,
-    // so it doesn't slow down everywhere when the float drifts to a bank.
-    ocean.sea.current = river.water(ball.x, river.middle(ball.x));
   }
   accumulator = Math.min(accumulator + dt, STEP * 12);
   while (accumulator >= STEP) {
